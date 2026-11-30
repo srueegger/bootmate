@@ -71,6 +71,10 @@ git commit -m "Bump version to 51.0"
 git push
 ```
 
+Jeder Push auf `main` oder einen `release-*`-Branch und jeder Pull Request
+startet den Workflow „Flatpak": Tests sowie Flatpak-Builds für x86_64 und
+aarch64. Vor dem Tag sollte dieser Lauf grün sein.
+
 ### 6. Tag erstellen und pushen
 
 ```bash
@@ -80,12 +84,30 @@ git push origin v51.0
 
 ### 7. Flatpak veröffentlichen
 
-Nur auf dem Ubuntu-Rechner (x86_64): Das Skript braucht den Signaturschlüssel
-und baut in der Distrobox `bootmate-devsystem`.
+Der Tag löst die Veröffentlichung aus; lokal ist dafür nichts zu bauen.
+
+1. Gehe zu: https://github.com/srueegger/bootmate/actions
+2. Öffne den Lauf zum Tag `v51.0` und warte, bis „Tests" und beide „Build"-Jobs durch sind
+3. Klicke auf **"Review deployments"**, wähle `flatpak-publish` und gib frei
+
+Der Job „Publish" holt danach den aktuellen Stand des Repositorys vom Server,
+signiert die Builds für x86_64 und aarch64 und lädt alles nach
+`flatpak.rueegger.dev` hoch. Kontrolle:
 
 ```bash
-~/Sites/flatpak.rueegger.dev/publish.sh bootmate
+flatpak remote-ls --arch='*' --columns=application,arch,branch rueegger-dev
 ```
+
+Ohne neuen Tag lässt sich dasselbe über **"Run workflow"** mit angehaktem
+„publish" starten.
+
+Signatur- und Deploy-Schlüssel liegen als Secrets in der GitHub-Umgebung
+`flatpak-publish` (`FLATPAK_GPG_PRIVATE_KEY_B64`, `FLATPAK_GPG_PASSPHRASE`,
+`DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`).
+
+> **Achtung:** Das frühere `~/Sites/flatpak.rueegger.dev/publish.sh` nicht mehr
+> unverändert ausführen. Es lädt seine lokale Kopie mit `rsync --delete` hoch
+> und würde damit alles löschen, was der Workflow seither veröffentlicht hat.
 
 ### 8. GitHub Release erstellen
 
@@ -105,8 +127,9 @@ und baut in der Distrobox `bootmate-devsystem`.
 - [ ] `cargo-sources.json` aktualisiert (falls Abhängigkeiten geändert)
 - [ ] Lokaler Flatpak-Build erfolgreich
 - [ ] Änderungen committed und gepusht
+- [ ] Workflow „Flatpak" auf dem Branch grün
 - [ ] Tag erstellt und gepusht
-- [ ] Flatpak veröffentlicht (`publish.sh bootmate`)
+- [ ] Veröffentlichung in `flatpak-publish` freigegeben, Lauf grün
 - [ ] GitHub Release erstellt
 
 ---

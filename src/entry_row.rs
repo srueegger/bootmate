@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-use crate::autostart::AutostartEntry;
+use crate::autostart::{AutostartEntry, MAX_DELAY};
 use libadwaita as adw;
 use adw::prelude::*;
 use adw::subclass::prelude::*;
@@ -8,6 +8,9 @@ use gettextrs::gettext;
 use gtk::glib;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// Width of the form in the add and edit dialogs
+pub const DIALOG_FORM_WIDTH: i32 = 400;
 
 mod imp {
     use super::*;
@@ -45,7 +48,7 @@ impl EntryRow {
         row.set_title(&glib::markup_escape_text(&entry.name));
 
         // Set subtitle (exec command)
-        row.set_subtitle(&glib::markup_escape_text(&entry.exec));
+        row.set_subtitle(&glib::markup_escape_text(&Self::subtitle_text(entry)));
 
         // Create a horizontal box for prefix (switch + icon)
         let prefix_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -162,6 +165,25 @@ impl EntryRow {
     // translatable strings in there would be missing from the translation
     // template.
 
+    /// Command of the entry, followed by its start delay if it has one
+    fn subtitle_text(entry: &AutostartEntry) -> String {
+        if entry.delay == 0 {
+            return entry.exec.clone();
+        }
+        // Translators: {} is a number of seconds
+        let delay = gettext("Delay: {} s").replace("{}", &entry.delay.to_string());
+        format!("{}\n{}", entry.exec, delay)
+    }
+
+    /// Row to choose the start delay, used by the edit and the add dialog
+    pub fn delay_row(delay: u32) -> adw::SpinRow {
+        let row = adw::SpinRow::with_range(0.0, f64::from(MAX_DELAY), 1.0);
+        row.set_title(&gettext("Delay"));
+        row.set_subtitle(&gettext("Seconds after login"));
+        row.set_value(f64::from(delay.min(MAX_DELAY)));
+        row
+    }
+
     /// Save a toggled enabled state; reverts the switch if that fails
     fn on_switch_toggled(
         &self,
@@ -208,11 +230,16 @@ impl EntryRow {
         }
     }
 
-    fn save_command(&self, entry: &AutostartEntry, new_exec: &str) {
-        if let Err(e) = entry.save(new_exec) {
+    fn save_command(&self, entry: &AutostartEntry, new_exec: &str, delay: u32) {
+        if let Err(e) = entry.save(new_exec, delay) {
             self.show_error(&gettext("Could not save entry"), &e);
         } else {
+            // Reloading replaces this row, so look up the window first
+            let window = self.root().and_downcast::<crate::window::BootMateWindow>();
             self.reload_list();
+            if let Some(window) = window {
+                window.warn_about_command(new_exec);
+            }
         }
     }
 
@@ -260,6 +287,10 @@ impl EntryRow {
         let preferences_group = adw::PreferencesGroup::new();
         preferences_group.add(&entry_widget);
 
+        let delay_row = Self::delay_row(entry.delay);
+        preferences_group.add(&delay_row);
+
+        preferences_group.set_width_request(DIALOG_FORM_WIDTH);
         dialog.set_extra_child(Some(&preferences_group));
 
         let entry_clone = entry.clone();
@@ -268,7 +299,7 @@ impl EntryRow {
             glib::clone!(
                 #[weak(rename_to = row)] self,
                 move |_, _| {
-                    row.save_command(&entry_clone, &entry_widget.text());
+                    row.save_command(&entry_clone, &entry_widget.text(), delay_row.value() as u32);
                 }
             ),
         );
