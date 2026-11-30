@@ -44,22 +44,32 @@ scripts/vm-enter.sh                # interactive shell inside the VM
 
 - The repo is mounted at `/home/ubuntu/bootmate`. Build directories must stay outside the mount; `sed -i` and other rename-based tools fail on it.
 - The VM has no graphical session. For a UI check run the app under `xvfb-run` and take a screenshot.
-- On Apple Silicon the VM is `aarch64`: Flatpaks built there are ARM-only test builds. Published builds come from the Distrobox on the x86_64 Ubuntu host.
+- On Apple Silicon the VM is `aarch64`: Flatpaks built there are ARM-only test builds. Published builds (x86_64 and aarch64) come from the GitHub workflow, not from a local machine.
 
 ## Distribution
 - **Flatpak is the only distribution method** (no DEB, no RPM)
 - Own Flatpak repository at `https://flatpak.rueegger.dev`
-- Repository project: `~/Sites/flatpak.rueegger.dev`
-- Publish script: `~/Sites/flatpak.rueegger.dev/publish.sh`
+- The repository is shared with other apps (e.g. `me.rueegger.cargo`); branch `stable`
+- Published architectures: `x86_64` and `aarch64`
 - GPG Key ID: `A597D880A0505622AA55A6CB0718DBE47E8CA409`
 - Server: `scifitre@flatpak.rueegger.dev` (cPanel shared hosting, Apache, static files only)
 
 ### Publishing a new version
-The publish script runs on the Ubuntu host only (it needs the signing key and rsync/SSH setup, and re-enters the Distrobox). The build itself happens inside the container — the publish script invokes `scripts/devbox-flatpak.sh` under the hood.
+Publishing is done by the GitHub workflow [.github/workflows/flatpak.yml](.github/workflows/flatpak.yml), not from a development machine:
 
 ```bash
-~/Sites/flatpak.rueegger.dev/publish.sh bootmate
+git tag -a v51.0 -m "Release version 51.0"
+git push origin v51.0
 ```
+
+- Every push to `main` / `release-*` and every pull request runs the tests and builds the Flatpak for both architectures (no publishing).
+- A tag `v*` (or a manual run with "publish" ticked) additionally runs the `publish` job. It waits for approval in the `flatpak-publish` environment (Actions → run → "Review deployments").
+- The job fetches the current repository from the server, imports and signs both builds, updates the summary and uploads the result. The server holds the only complete copy of the repository.
+- Signing key and deploy key are secrets of the `flatpak-publish` environment: `FLATPAK_GPG_PRIVATE_KEY_B64`, `FLATPAK_GPG_PASSPHRASE`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`.
+- The workflow does not create the GitHub release; that is a separate step (see [RELEASE.md](RELEASE.md)).
+
+### Legacy publish script
+`~/Sites/flatpak.rueegger.dev/publish.sh bootmate` (Ubuntu host, builds in the Distrobox, x86_64 only) is the old way. **Do not run it as it is:** it uploads its local repository copy with `rsync --delete` and would remove everything the workflow has published since, including the aarch64 builds. It must first be changed to start from the server's state.
 
 ### GitHub Pages
 - Project website served from `docs/` folder on `main` branch

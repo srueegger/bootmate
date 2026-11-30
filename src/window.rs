@@ -110,6 +110,15 @@ impl BootMateWindow {
         self.imp().toast_overlay.add_toast(toast);
     }
 
+    /// Tell the user if a saved command will probably not start correctly
+    pub fn warn_about_command(&self, command: &str) {
+        if crate::autostart::has_unreliable_characters(command) {
+            self.show_toast(&gettext(
+                "Commands with $ or a backslash may not start correctly",
+            ));
+        }
+    }
+
     pub fn load_autostart_entries(&self) {
         let imp = self.imp();
 
@@ -179,6 +188,8 @@ impl BootMateWindow {
 
         // Create the form with two modes: program selection or custom command
         let main_box = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        // Wider than the default alert dialog, so commands stay readable
+        main_box.set_width_request(crate::entry_row::DIALOG_FORM_WIDTH);
 
         // Name entry
         let name_row = adw::EntryRow::builder()
@@ -251,8 +262,10 @@ impl BootMateWindow {
 
         // File chooser button for custom command
         let file_button = gtk::Button::builder()
-            .label(gettext("Browse..."))
+            .icon_name("document-open-symbolic")
+            .tooltip_text(gettext("Browse..."))
             .valign(gtk::Align::Center)
+            .css_classes(["flat"])
             .build();
         command_row.add_suffix(&file_button);
 
@@ -307,6 +320,9 @@ impl BootMateWindow {
         preferences_group.add(&program_row);
         preferences_group.add(&command_row);
 
+        let delay_row = crate::entry_row::EntryRow::delay_row(0);
+        preferences_group.add(&delay_row);
+
         main_box.append(&preferences_group);
         dialog.set_extra_child(Some(&main_box));
 
@@ -358,7 +374,7 @@ impl BootMateWindow {
                         command_row.text().trim().to_string()
                     };
 
-                    window.add_entry(name, command);
+                    window.add_entry(name, command, delay_row.value() as u32);
                 }
             ),
         );
@@ -372,7 +388,7 @@ impl BootMateWindow {
     /// Kept outside of the `glib::clone!` closure above on purpose: xgettext
     /// does not look into macro invocations, so translatable strings in
     /// there would be missing from the translation template.
-    fn add_entry(&self, name: String, command: String) {
+    fn add_entry(&self, name: String, command: String, delay: u32) {
         // Cannot happen via the UI: "Add" is disabled until both are set
         if name.is_empty() || command.is_empty() {
             return;
@@ -411,6 +427,7 @@ impl BootMateWindow {
         let entry = AutostartEntry {
             name,
             exec: command,
+            delay,
             icon: None,
             comment: None,
             enabled: true,
@@ -418,11 +435,12 @@ impl BootMateWindow {
             is_user_entry: true,
         };
 
-        if let Err(e) = entry.save(&entry.exec) {
+        if let Err(e) = entry.save(&entry.exec, entry.delay) {
             eprintln!("Failed to save entry: {}", e);
             self.show_toast(&format!("{}: {}", gettext("Could not save entry"), e));
         } else {
             self.load_autostart_entries();
+            self.warn_about_command(&entry.exec);
         }
     }
 

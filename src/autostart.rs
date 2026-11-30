@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct AutostartEntry {
     pub name: String,
+    /// Command without the start delay wrapper (see `with_delay`)
     pub exec: String,
+    /// Seconds to wait after login before the command is started
+    pub delay: u32,
     pub icon: Option<String>,
     pub comment: Option<String>,
     pub enabled: bool,
@@ -92,7 +95,8 @@ impl AutostartEntry {
         }
 
         let name = name.ok_or("Missing Name field")?;
-        let exec = exec.ok_or("Missing Exec field")?;
+        let exec: String = exec.ok_or("Missing Exec field")?;
+        let (exec, delay) = split_delay(&exec);
 
         // If no Icon= was set, derive from X-Flatpak/X-XDP-Autostart ID,
         // then fall back to the filename stem (works for most Flatpak-generated entries)
@@ -110,6 +114,7 @@ impl AutostartEntry {
             AutostartEntry {
                 name,
                 exec,
+                delay,
                 icon,
                 comment,
                 enabled: autostart_enabled && !hidden,
@@ -301,13 +306,14 @@ impl AutostartEntry {
         }
     }
 
-    /// Save a changed command for this entry
-    pub fn save(&self, new_exec: &str) -> Result<(), String> {
-        self.save_in(&Self::user_autostart_path(), new_exec)
+    /// Save a changed command and start delay (in seconds) for this entry
+    pub fn save(&self, new_exec: &str, delay: u32) -> Result<(), String> {
+        self.save_in(&Self::user_autostart_path(), new_exec, delay)
     }
 
-    fn save_in(&self, user_dir: &Path, new_exec: &str) -> Result<(), String> {
-        self.write_user_file(user_dir, &[("Exec", Some(new_exec))])
+    fn save_in(&self, user_dir: &Path, new_exec: &str, delay: u32) -> Result<(), String> {
+        let exec = with_delay(new_exec, delay)?;
+        self.write_user_file(user_dir, &[("Exec", Some(&exec))])
     }
 
     /// Set the enabled state of this entry
@@ -365,6 +371,210 @@ impl AutostartEntry {
         content.push_str(&format!("X-GNOME-Autostart-enabled={}\n", self.enabled));
         content
     }
+}
+
+/// Longest start delay offered in the interface, in seconds
+pub const MAX_DELAY: u32 = 300;
+
+// A delayed entry is written as
+//
+//     Exec=sh -c "sleep 10; exec my-app --flag 'a b'"
+//
+// `X-GNOME-Autostart-Delay` is not used: neither gnome-session nor systemd's
+// autostart generator read it any more. The shell script must not contain a
+// `$` (as in `exec "$@"`) or a backslash: systemd's generator does not pass
+// them on correctly, and the entry would never start.
+
+/// Exec line that starts `exec` after `delay` seconds.
+/// With a delay of 0 this is the plain command again.
+pub fn with_delay(exec: &str, delay: u32) -> Result<String, String> {
+    let (command, _) = split_delay(exec.trim());
+    if delay == 0 || command.is_empty() {
+        return Ok(command);
+    }
+
+    let args = parse_exec(&command).ok_or("The command contains unbalanced quotes")?;
+    let words: Vec<String> = args
+        .iter()
+        // Field codes such as %U expand to nothing for autostart entries
+        .filter(|arg| !is_field_code(arg))
+        .map(|arg| shell_quote(&arg.replace("%%", "%")))
+        .collect();
+    if words.is_empty() {
+        return Ok(command);
+    }
+
+    let script = format!("sleep {}; exec {}", delay, words.join(" "));
+    Ok(format!("sh -c {}", exec_quote(&script)))
+}
+
+/// Split an Exec line written by `with_delay` into command and delay.
+/// Any other line is returned as it is, with a delay of 0.
+pub fn split_delay(exec: &str) -> (String, u32) {
+    parse_delay(exec).unwrap_or_else(|| (exec.to_string(), 0))
+}
+
+fn parse_delay(exec: &str) -> Option<(String, u32)> {
+    let args = parse_exec(exec)?;
+    let [shell, option, script] = args.as_slice() else {
+        return None;
+    };
+    if shell != "sh" || option != "-c" {
+        return None;
+    }
+
+    let script = script.replace("%%", "%");
+    let (seconds, command) = script.strip_prefix("sleep ")?.split_once("; exec ")?;
+    if seconds.is_empty() || !seconds.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let words = shell_split(command)?;
+    if words.is_empty() {
+        return None;
+    }
+
+    let command: Vec<String> = words.iter().map(|word| exec_quote(word)).collect();
+    Some((command.join(" "), seconds.parse().ok()?))
+}
+
+/// Whether an argument of the command contains a `$` or a backslash.
+///
+/// systemd's autostart generator, which starts the entries on current GNOME
+/// versions, does not pass these characters on correctly: `$` arrives as
+/// `\$` and backslashes get lost.
+pub fn has_unreliable_characters(exec: &str) -> bool {
+    parse_exec(exec).is_some_and(|args| args.iter().any(|arg| arg.contains(['$', '\\'])))
+}
+
+/// Split the value of an Exec key into its arguments (quoting rules of the
+/// Desktop Entry Specification). `None` if a quote is not closed.
+fn parse_exec(exec: &str) -> Option<Vec<String>> {
+    // Escape sequences of string values come first
+    let mut value = String::new();
+    let mut chars = exec.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            value.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('s') => value.push(' '),
+            Some('n') => value.push('\n'),
+            Some('t') => value.push('\t'),
+            Some('r') => value.push('\r'),
+            Some('\\') => value.push('\\'),
+            Some(other) => {
+                value.push('\\');
+                value.push(other);
+            }
+            None => value.push('\\'),
+        }
+    }
+
+    let mut args = Vec::new();
+    let mut current: Option<String> = None;
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                let arg = current.get_or_insert_with(String::new);
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => arg.push(chars.next()?),
+                        other => arg.push(other),
+                    }
+                }
+            }
+            c if c.is_whitespace() => args.extend(current.take()),
+            c => current.get_or_insert_with(String::new).push(c),
+        }
+    }
+    args.extend(current);
+    Some(args)
+}
+
+/// %f, %U and the like (but not the literal percent sign %%)
+fn is_field_code(arg: &str) -> bool {
+    let mut chars = arg.chars();
+    chars.next() == Some('%')
+        && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.next().is_none()
+}
+
+fn is_plain_word(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c))
+}
+
+/// Quote one argument for the value of an Exec key
+fn exec_quote(arg: &str) -> String {
+    let arg = arg.replace('%', "%%");
+    if is_plain_word(&arg) {
+        return arg;
+    }
+    let mut quoted = String::from("\"");
+    for c in arg.chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            // Escaped once for the quoting and once more because backslashes
+            // have to be doubled in string values
+            quoted.push_str("\\\\");
+            if c == '\\' {
+                quoted.push_str("\\\\");
+                continue;
+            }
+        }
+        quoted.push(c);
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// Quote one argument for the shell
+fn shell_quote(arg: &str) -> String {
+    if is_plain_word(arg) {
+        arg.to_string()
+    } else {
+        // A single quote is written as '"'"' and not as '\'': systemd's
+        // generator does not keep backslashes in Exec lines intact either
+        format!("'{}'", arg.replace('\'', "'\"'\"'"))
+    }
+}
+
+/// Reverse of `shell_quote` for a list of words separated by spaces.
+/// `None` for anything `shell_quote` would not have written.
+fn shell_split(command: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut current: Option<String> = None;
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                let word = current.get_or_insert_with(String::new);
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        other => word.push(other),
+                    }
+                }
+            }
+            '"' => {
+                if chars.next()? != '\'' || chars.next()? != '"' {
+                    return None;
+                }
+                current.get_or_insert_with(String::new).push('\'');
+            }
+            ' ' => words.extend(current.take()),
+            c if is_plain_word(&c.to_string()) => {
+                current.get_or_insert_with(String::new).push(c)
+            }
+            _ => return None,
+        }
+    }
+    words.extend(current);
+    Some(words)
 }
 
 /// Values in .desktop files must not span multiple lines
@@ -637,7 +847,7 @@ Exec=foo
         let content = "[Desktop Entry]\nType=Application\nName=App\nName[de]=Programm\nExec=old\nTerminal=true\nX-Flatpak=org.example.App\nX-GNOME-Autostart-enabled=false\n";
         fs::write(dirs.user.join("app.desktop"), content).unwrap();
 
-        dirs.load().remove(0).save_in(&dirs.user, "new --flag").unwrap();
+        dirs.load().remove(0).save_in(&dirs.user, "new --flag", 0).unwrap();
 
         assert_eq!(
             fs::read_to_string(dirs.user.join("app.desktop")).unwrap(),
@@ -661,13 +871,14 @@ Exec=foo
         let entry = AutostartEntry {
             name: "My App".to_string(),
             exec: "my-app".to_string(),
+            delay: 0,
             icon: None,
             comment: None,
             enabled: true,
             file_path: dirs.user.join("my-app.desktop"),
             is_user_entry: true,
         };
-        entry.save_in(&dirs.user, &entry.exec).unwrap();
+        entry.save_in(&dirs.user, &entry.exec, entry.delay).unwrap();
 
         assert_eq!(
             fs::read_to_string(dirs.user.join("my-app.desktop")).unwrap(),
@@ -676,5 +887,101 @@ Exec=foo
         let entries = dirs.load();
         assert_eq!(entries.len(), 1);
         assert!(entries[0].is_user_entry && entries[0].enabled);
+    }
+
+    #[test]
+    fn delay_wraps_the_command_and_is_read_back() {
+        let line = with_delay("my-app --flag \"a b\" %U", 10).unwrap();
+        assert_eq!(line, "sh -c \"sleep 10; exec my-app --flag 'a b'\"");
+        assert_eq!(split_delay(&line), ("my-app --flag \"a b\"".to_string(), 10));
+    }
+
+    #[test]
+    fn delay_of_zero_leaves_the_command_alone() {
+        assert_eq!(with_delay("my-app \"a b\" %U", 0).unwrap(), "my-app \"a b\" %U");
+        assert_eq!(split_delay("my-app"), ("my-app".to_string(), 0));
+    }
+
+    #[test]
+    fn changing_the_delay_does_not_wrap_twice() {
+        let line = with_delay(&with_delay("my-app", 10).unwrap(), 20).unwrap();
+        assert_eq!(line, "sh -c \"sleep 20; exec my-app\"");
+        assert_eq!(with_delay(&line, 0).unwrap(), "my-app");
+    }
+
+    #[test]
+    fn delayed_commands_never_contain_a_dollar_sign_of_their_own() {
+        // systemd's autostart generator breaks `$` in Exec lines
+        assert!(!with_delay("my-app --flag", 10).unwrap().contains('$'));
+    }
+
+    #[test]
+    fn special_characters_survive_the_delay_wrapper() {
+        // Arguments: it's / say "hi" / 100% / back\slash (as written in a file)
+        let command = r#"my-app "it's" "say \\"hi\\"" 100%% "back\\\\slash""#;
+        let args = parse_exec(command).unwrap();
+        assert_eq!(args, ["my-app", "it's", "say \"hi\"", "100%%", "back\\slash"]);
+
+        let line = with_delay(command, 5).unwrap();
+        let script = parse_exec(&line).unwrap().remove(2).replace("%%", "%");
+        assert_eq!(
+            script,
+            r#"sleep 5; exec my-app 'it'"'"'s' 'say "hi"' 100% 'back\slash'"#
+        );
+
+        let (unwrapped, delay) = split_delay(&line);
+        assert_eq!(delay, 5);
+        assert_eq!(parse_exec(&unwrapped).unwrap(), args);
+    }
+
+    #[test]
+    fn foreign_shell_commands_are_not_taken_for_a_delay() {
+        for exec in [
+            "sh -c \"sleep 5; my-app\"",
+            "sh -c \"sleep x; exec my-app\"",
+            "sh -c \"sleep 5; exec \"",
+            "sh -c \"sleep 5; exec my-app; other\"",
+            "sh -c \"sleep 5; exec my-app\" extra",
+            "bash -c \"sleep 5; exec my-app\"",
+        ] {
+            assert_eq!(split_delay(exec), (exec.to_string(), 0));
+        }
+    }
+
+    #[test]
+    fn dollar_signs_and_backslashes_are_reported_as_unreliable() {
+        assert!(has_unreliable_characters(r#"my-app "\\$HOME/file""#));
+        assert!(has_unreliable_characters(r#"my-app "back\\\\slash""#));
+        // Escaped quotes need backslashes in the file, but are no problem
+        assert!(!has_unreliable_characters(r#"my-app "say \\"hi\\"" 100%% 'x'"#));
+        assert!(!has_unreliable_characters("my-app --flag %U"));
+    }
+
+    #[test]
+    fn unbalanced_quotes_cannot_be_delayed() {
+        assert!(with_delay("my-app \"a b", 5).is_err());
+        assert_eq!(with_delay("my-app \"a b", 0).unwrap(), "my-app \"a b");
+    }
+
+    #[test]
+    fn saving_a_delay_keeps_the_rest_of_the_file() {
+        let dirs = Dirs::new("delay");
+        let content = "[Desktop Entry]\nType=Application\nName=App\nName[de]=Programm\nExec=app --flag\nTerminal=true\n";
+        fs::write(dirs.user.join("app.desktop"), content).unwrap();
+
+        dirs.load().remove(0).save_in(&dirs.user, "app --flag", 15).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(dirs.user.join("app.desktop")).unwrap(),
+            content.replace(
+                "Exec=app --flag",
+                "Exec=sh -c \"sleep 15; exec app --flag\""
+            )
+        );
+        let entry = dirs.load().remove(0);
+        assert_eq!((entry.exec.as_str(), entry.delay), ("app --flag", 15));
+
+        entry.save_in(&dirs.user, "app --flag", 0).unwrap();
+        assert_eq!(fs::read_to_string(dirs.user.join("app.desktop")).unwrap(), content);
     }
 }

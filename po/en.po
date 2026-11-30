@@ -5,7 +5,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: bootmate 51.0\n"
+"Project-Id-Version: bootmate 51.1\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2025-01-28 12:00+0100\n"
 "PO-Revision-Date: 2025-01-28 12:00+0100\n"
@@ -201,3 +201,20 @@ msgstr "Could not change entry"
 #: src/entry_row.rs
 msgid "Could not delete entry"
 msgstr "Could not delete entry"
+
+#: src/entry_row.rs
+msgid "Delay"
+msgstr "Delay"
+
+#: src/entry_row.rs
+msgid "Seconds after login"
+msgstr "Seconds after login"
+
+#. Translators: {} is a number of seconds
+#: src/entry_row.rs
+msgid "Delay: {} s"
+msgstr "Delay: {} s"
+
+#: src/window.rs
+msgid "Commands with $ or a backslash may not start correctly"
+msgstr "Commands with $ or a backslash may not start correctly"
