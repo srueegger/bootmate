@@ -109,14 +109,29 @@ Signatur- und Deploy-Schlüssel liegen als Secrets in der GitHub-Umgebung
 > unverändert ausführen. Es lädt seine lokale Kopie mit `rsync --delete` hoch
 > und würde damit alles löschen, was der Workflow seither veröffentlicht hat.
 
-### 8. GitHub Release erstellen
+### 8. GitHub Release veröffentlichen
+
+Der Job „Release assets" im Lauf zum Tag legt das Release als Entwurf an
+(Text aus dem neuesten `<release>` der Metainfo) und hängt die Linux-Archive
+`BootMate-<Version>-linux-x86_64.tar.xz` und `…-aarch64.tar.xz` an. Besteht das
+Release schon, werden nur die Archive ergänzt.
 
 1. Gehe zu: https://github.com/srueegger/bootmate/releases
-2. Klicke auf **"Draft a new release"**
-3. Wähle den Tag: `v51.0`
-4. Release Title: `Boot Mate 51.0`
-5. Beschreibung mit Features/Fixes
-6. Klicke auf **"Publish release"**
+2. Öffne den Entwurf `Boot Mate 51.0`, prüfe Text und die beiden Archive
+3. Klicke auf **"Publish release"**
+
+### 9. FlatPark
+
+FlatPark (https://flatpark.org) installiert Boot Mate aus den Linux-Archiven
+des GitHub-Releases. Die Paketdateien liegen in
+`packaging/flatpark/me.rueegger.bootmate/` und als Kopie in
+`registry/me.rueegger.bootmate/` im Repository `flatpark/flatpark`.
+
+FlatPark prüft die Releases zweimal täglich und übernimmt eine neue Version
+selbst (`resolve-update.sh`). Von Hand ist nur etwas zu tun, wenn sich der
+Aufbau des Archivs, der Name der Binärdatei oder die Berechtigungen ändern:
+dann die Paketdateien hier anpassen und als Pull Request bei FlatPark
+einreichen.
 
 ---
 
@@ -130,7 +145,8 @@ Signatur- und Deploy-Schlüssel liegen als Secrets in der GitHub-Umgebung
 - [ ] Workflow „Flatpak" auf dem Branch grün
 - [ ] Tag erstellt und gepusht
 - [ ] Veröffentlichung in `flatpak-publish` freigegeben, Lauf grün
-- [ ] GitHub Release erstellt
+- [ ] GitHub Release veröffentlicht, beide Linux-Archive hängen daran
+- [ ] FlatPark hat die neue Version übernommen
 
 ---
 

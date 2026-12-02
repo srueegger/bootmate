@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+# Boot Mate's binary, unmodified, from the install-time extra-data tree. Its
+# translations sit in that tree, not under /app/share: BOOTMATE_LOCALEDIR
+# tells Boot Mate where they are (Boot Mate 51.2 and later read it).
+export BOOTMATE_LOCALEDIR=/app/extra/bootmate/share/locale
+exec /app/extra/bootmate/bin/bootmate "$@"

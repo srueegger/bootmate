@@ -4,6 +4,7 @@ name: Flatpak
 #   x86_64 and aarch64.
 # - Tags (v*) and manual runs with "publish" ticked: additionally sign the
 #   builds and upload them to https://flatpak.rueegger.dev.
+# - Tags (v*): attach the Linux tarballs to the GitHub release (for FlatPark).
 
 on:
   push:
@@ -94,6 +95,43 @@ jobs:
             _flatpak \
             "$MANIFEST"
 
+      # FlatPark (github.com/flatpark/flatpark) installs Boot Mate from this
+      # archive instead of building it: the binary from the build above, its
+      # translations and the licence, under bootmate/. GTK and libadwaita
+      # come from the GNOME runtime. _flatpak/files is the installed /app
+      # tree; the locales are symlinks into the .Locale extension there, so
+      # copy with -L.
+      - name: Pack Linux tarball
+        run: |
+          if [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+            version="${version%.0}"
+          fi
+          tarball="BootMate-$version-linux-${{ matrix.arch }}.tar.xz"
+
+          files=_flatpak/files
+          rm -rf tarball && mkdir -p tarball/bootmate/bin tarball/bootmate/share/doc/bootmate
+          install -m755 "$files/bin/bootmate" tarball/bootmate/bin/bootmate
+          for mo in "$files"/share/locale/*/LC_MESSAGES/bootmate.mo; do
+            lang_dir="tarball/bootmate/share/locale/$(basename "$(dirname "$(dirname "$mo")")")/LC_MESSAGES"
+            mkdir -p "$lang_dir"
+            cp -L "$mo" "$lang_dir/"
+          done
+          install -m644 LICENSE tarball/bootmate/share/doc/bootmate/COPYING
+
+          ls tarball/bootmate/share/locale/*/LC_MESSAGES/bootmate.mo > /dev/null
+          tar -C tarball --owner=0 --group=0 --numeric-owner -cJf "$tarball" bootmate
+          tar -tvJf "$tarball"
+          echo "TARBALL=$tarball" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ${{ env.TARBALL }}
+          retention-days: 14
+
       # The whole OSTree repository is passed on (not a single-file bundle):
       # it contains the app together with its .Locale and .Debug extensions.
       - name: Pack build repository
@@ -104,6 +142,50 @@ jobs:
           name: build-repo-${{ matrix.arch }}
           path: build-repo-${{ matrix.arch }}.tar
           retention-days: 14
+
+  # On tags: both Linux tarballs (which FlatPark installs) go to the GitHub
+  # release. The release is created as a draft if it does not exist yet.
+  release-assets:
+    name: Release assets
+    needs: [test, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # gh gets its token through GH_TOKEN below
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-*
+          path: dist-linux
+          merge-multiple: true
+
+      - name: Attach to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Notes for a new draft: the newest <release> of the metainfo
+          python3 - > release-notes.md <<'PYEOF'
+          import xml.etree.ElementTree as ET
+          release = ET.parse("data/me.rueegger.bootmate.metainfo.xml.in").find(".//releases/release")
+          for el in release.find("description"):
+              if el.tag == "p":
+                  print("".join(el.itertext()).strip() + "\n")
+              elif el.tag in ("ul", "ol"):
+                  for li in el:
+                      print("- " + "".join(li.itertext()).strip())
+                  print()
+          PYEOF
+          gh release view "$TAG" \
+            || gh release create "$TAG" --draft --title "Boot Mate ${TAG#v}" --notes-file release-notes.md
+          ls dist-linux/BootMate-*-linux-x86_64.tar.xz dist-linux/BootMate-*-linux-aarch64.tar.xz
+          gh release upload "$TAG" dist-linux/*.tar.xz --clobber
 
   publish:
     name: Publish
