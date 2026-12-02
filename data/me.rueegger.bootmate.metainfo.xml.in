@@ -32,6 +32,15 @@
   </branding>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="51.2" date="2026-12-02">
+      <description>
+        <p>Boot Mate becomes available on FlatPark</p>
+        <ul>
+          <li>Every release now comes with Linux archives for x86_64 and aarch64, which the FlatPark package installs</li>
+          <li>The folder with the translations can be set with the BOOTMATE_LOCALEDIR environment variable</li>
+        </ul>
+      </description>
+    </release>
     <release version="51.1" date="2026-11-30">
       <description>
         <p>Start delay for autostart entries</p>

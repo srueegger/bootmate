@@ -34,7 +34,15 @@ fn main() -> glib::ExitCode {
     let found_locale_dir = locale_candidates.iter()
         .find(|dir| std::path::PathBuf::from(dir).join(&locale_test_file).exists());
 
-    let locale_dir = if let Some(dir) = found_locale_dir {
+    // BOOTMATE_LOCALEDIR wins if set: the FlatPark package runs the binary
+    // from /app/extra, where the translations are not under /app/share.
+    let env_locale_dir = std::env::var("BOOTMATE_LOCALEDIR")
+        .ok()
+        .filter(|dir| !dir.is_empty());
+
+    let locale_dir = if let Some(dir) = env_locale_dir {
+        dir
+    } else if let Some(dir) = found_locale_dir {
         dir.clone()
     } else {
         // Dev build: try multiple paths to find locale files

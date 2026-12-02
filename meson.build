@@ -1,7 +1,7 @@
 project(
   'bootmate',
   'rust',
-  version: '51.1',
+  version: '51.2',
   license: 'GPL-2.0-only',
   meson_version: '>= 0.59.0',
 )
