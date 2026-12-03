@@ -27,6 +27,10 @@ finish-args:
   # Read only: icons of installed Flatpak apps, shown next to their entries.
   - --filesystem=/var/lib/flatpak/exports/share/icons:ro
   - --filesystem=xdg-data/flatpak/exports/share/icons:ro
+  # The translations sit in the extra-data tree, not under /app/share:
+  # BOOTMATE_LOCALEDIR tells Boot Mate where they are (Boot Mate 51.2 and
+  # later read it).
+  - --env=BOOTMATE_LOCALEDIR=/app/extra/bootmate/share/locale
 modules:
   - name: bootmate
     buildsystem: simple
@@ -43,15 +47,15 @@ modules:
         only-arches:
           - x86_64
         url: https://github.com/srueegger/bootmate/releases/download/v51.2/BootMate-51.2-linux-x86_64.tar.xz
-        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
-        size: 0
+        sha256: 1d391570932c160c3c2d4e3f8b08204ac3605d8951af718ecb015cc9b3b7119e
+        size: 268292
       - type: extra-data
         filename: bootmate.tar.xz
         only-arches:
           - aarch64
         url: https://github.com/srueegger/bootmate/releases/download/v51.2/BootMate-51.2-linux-aarch64.tar.xz
-        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
-        size: 0
+        sha256: fdc4092b801e617eff7defcd49dc376767839a8def310eefb63c18ea0b217a86
+        size: 227408
       # END MANAGED EXTRA-DATA
       - type: file
         path: apply_extra.sh

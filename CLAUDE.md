@@ -71,7 +71,7 @@ git push origin v51.0
 ### FlatPark
 - Boot Mate is also packaged for [FlatPark](https://flatpark.org) (`flatpark/flatpark`, `registry/me.rueegger.bootmate/`). FlatPark does not build the app: it downloads the Linux tarballs from the GitHub release and unpacks them into `/app/extra`.
 - The package files live in [packaging/flatpark/me.rueegger.bootmate/](packaging/flatpark/me.rueegger.bootmate/); keep them in sync with the copy in the FlatPark registry.
-- The wrapper sets `BOOTMATE_LOCALEDIR`, which `src/main.rs` reads before any other translation directory. Do not rename the binary, the tarball layout (`bootmate/bin/bootmate`, `bootmate/share/locale`) or the tarball file names without updating the package.
+- The package manifest sets `BOOTMATE_LOCALEDIR` in `finish-args`, which `src/main.rs` reads before any other translation directory. Do not rename the binary, the tarball layout (`bootmate/bin/bootmate`, `bootmate/share/locale`) or the tarball file names without updating the package.
 
 ### Legacy publish script
 `~/Sites/flatpak.rueegger.dev/publish.sh bootmate` (Ubuntu host, builds in the Distrobox, x86_64 only) is the old way. **Do not run it as it is:** it uploads its local repository copy with `rsync --delete` and would remove everything the workflow has published since, including the aarch64 builds. It must first be changed to start from the server's state.
